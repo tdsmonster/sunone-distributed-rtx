@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.env
+venv/
+ENV/
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Logs and Run-time files
+*.log
+*.log.*
+*.txt
+*.tmp
+
+# Dynamic Libraries and Weights (User-provided)
+*.engine
+*.onnx
+*.pt
+*.dll
+
+# Local Configurations (Keep .example in repo)
+config.ini
+
+# OS Specific
+.DS_Store
+Thumbs.db

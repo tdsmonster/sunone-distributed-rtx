@@ -1,0 +1,92 @@
+# ==============================================================================
+# Sunone AI 智能瞄准客户端配置文件 (v6.30-RustUltra)
+# 特性：Rust DDA 三级环形常驻采集 (165Hz+) | 全链路浮点亚像素直通 | 动态抗抖与平滑
+# 支持在游戏内随时修改参数，按【F4】免重启无感热重载
+# ==============================================================================
+
+[Network]
+# 推理服务端 IP 与端口 (支持局域网 UDP 极速回传)
+server_ip = 192.168.1.100 # Change to your inference server IP
+server_port = 9999
+protocol = udp
+transport = jpeg
+
+[Detection]
+# 截图后端：必须保持 rust (基于 DXGI 桌面复制 API 的 Rust 零拷贝环形流水线)
+capture_backend = rust
+# 常驻采集开关：保持 False 确保全时 165Hz 高速吞吐，不按瞄准键也持续预热
+capture_only_while_aiming = False
+# 检测区域分辨率 (中心裁切尺寸，需与服务端模型输入保持一致)
+detect_width = 640
+detect_height = 640
+# 目标帧率上限 (受显示器实际刷新率与 GPU 吞吐上限约束)
+capture_fps = 144
+
+[Mouse]
+# 【核心灵敏度 (Sens)】比例 P 增益分母
+# 数值含义：基准步长系数除以此值。建议 0.65 ~ 0.85
+# 调小 (如 0.52)：拉力更猛但易超调；调大 (如 0.72~0.80)：平顺无弹簧感、跟枪细腻
+mouse_sensitivity = 0.72
+
+# 【吸附视场 (FOV)】以屏幕正中心准星为圆心的吸附半径 (像素)
+# 只有在圈内的目标才会触发追踪，范围越小越不容易被其他目标干扰
+mouse_fov_width = 75.0
+mouse_fov_height = 75.0
+
+# 【瞄准锁定机制】
+# False 时每帧根据离准星最近距离动态锁定目标，防死锁
+mouse_lock_target = False
+mouse_auto_aim = False
+ads_speed_multiplier = 1.0
+
+[Aim]
+# 【软死区半径 (Deadzone)】单位像素
+# 设为 1 时配合亚像素积分器可获得极度线性的微调体验；远距离不会出现停顿感
+deadzone = 1
+
+# 【单帧最大移速限制】单位像素，限制单帧最大位移幅度，防止网络抖动导致的突发甩飞
+max_move = 75
+
+# 【瞄准垂直落点偏移】
+# 0.00 = 身体中心(腰部)
+# 0.25 = 胸口/锁骨中段 (推荐黄金位，兼顾命中率与高爆发)
+# 0.35 = 头部/下巴
+body_y_offset = 0.25
+
+[Prediction]
+# 【漏电积分提前量抗滞后补偿】
+# 原理：目标横跑时补偿视觉与推理延迟。若出现近距离过冲可保持 False；横跑跟不上时可设为 True
+leaky_pi_enabled = False
+
+# 【提前量积累增益 Ki】建议 0.010 ~ 0.020 (开启时生效，越大幅度越明显)
+leaky_pi_ki = 0.015
+
+# 【提前量漏电衰减率 Decay】建议 0.75 ~ 0.88 (每帧保留的积分比例，0.82 表示每帧自然衰减 18%)
+leaky_pi_decay = 0.82
+
+# 【提前量单帧位移像素上限 Max】限制最大积分补偿推力 (建议 4.0 ~ 8.0 像素，防止甩出目标)
+leaky_pi_max = 6.0
+
+[AI]
+# YOLO 目标检测置信度门限 (0.10 ~ 0.90)
+# 调高可降低误检（如树叶、箱子），调低可提升极远距离弱小目标的发现率
+ai_conf = 0.60
+
+[Hotkeys]
+# 瞄准激活键：RightMouseButton (右键) 或 XButton2 (侧键)
+hotkey_aim = RightMouseButton
+# 功能快捷键
+hotkey_pause = F3
+hotkey_reload = F4
+hotkey_exit = F2
+
+[Fine-tune]
+# 微调阻尼模式：按住指定按键时鼠标速度降低，用于超远距离架枪微调
+finetune_enabled = True
+finetune_key = CapsLock
+finetune_multiplier = 0.8
+
+[Mouse Mode]
+# 鼠标底层模拟通道：推荐 ghub (罗技驱动级无感注入)
+mouse_mode = ghub
+ghub_dll = ghub_mouse.dll
