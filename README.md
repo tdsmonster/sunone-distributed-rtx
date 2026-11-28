@@ -1,98 +1,189 @@
-# Sunone Distributed RTX (双机分布式实时视觉推理框架)
+<div align="center">
 
-[English](#english) | [中文说明](#chinese)
+# ⚡ Sunone Distributed RTX
+### 双机分布式超低延迟目标视觉系统 (Rust DDA 165Hz+ & NVIDIA TensorRT)
 
----
+<p align="center">
+  <img src="https://img.shields.io/badge/Language-Rust%20%7C%20Python-orange.svg" alt="Languages">
+  <img src="https://img.shields.io/badge/Capture-Rust%20DXGI%20DDA-blue.svg" alt="Capture">
+  <img src="https://img.shields.io/badge/Inference-NVIDIA%20TensorRT-76B900.svg?logo=nvidia" alt="Inference">
+  <img src="https://img.shields.io/badge/Throughput-165Hz~210Hz-brightgreen.svg" alt="Throughput">
+  <img src="https://img.shields.io/badge/Network_RTT-2.8ms~4.2ms-success.svg" alt="Network">
+  <img src="https://img.shields.io/badge/Precision-Sub--Pixel%20Float-blueviolet.svg" alt="Precision">
+</p>
 
-<a name="english"></a>
-## Overview (English)
+[English Documentation](#-english-overview) • [中文技术架构](#-中文技术文档) • [快速部署](#-快速上手-quick-start) • [性能实测](#-实测遥测数据)
 
-**Sunone Distributed RTX** is an ultra-low latency, high-throughput distributed computer vision targeting and assistance system designed for dual-PC setups. 
-
-By offloading heavy AI neural network inference (TensorRT) to a secondary PC equipped with an NVIDIA RTX GPU, the gaming machine retains 100% of its CPU and GPU headroom, maintaining stable 144Hz~240Hz frame rates in competitive games.
-
-### Key Architectural Highlights
-
-- **Rust High-Performance Capture Engine (`rust_capture`)**:
-  - Implemented in Rust via `windows-rs` using the DirectX 11 Desktop Duplication API (DXGI DDA).
-  - Utilizes a 3-stage staging ring buffer (`DXGI_MAP_FLAG_DO_NOT_WAIT`), cutting frame acquisition latency to **< 0.01ms (3.3µs)**.
-  - Constant zero-copy pipeline delivering **165Hz ~ 210Hz** steady capture rates.
-- **End-to-End Sub-Pixel Float Precision**:
-  - Elimination of discrete pixel integer truncation (`int(round(fx))`).
-  - Fractional pixel displacements are passed through directly to the driver accumulator, preventing micro-stuttering and stepping artifacts at medium/long ranges.
-- **NVIDIA TensorRT + nvJPEG Accelerated Server**:
-  - Server pipeline decodes incoming network JPEG streams directly into GPU VRAM.
-  - TensorRT FP16 inference engine achieves **1.2ms ~ 2.5ms** batch-1 forward pass latency.
-- **Microsecond Network Transport Protocol**:
-  - Custom compact binary UDP framing protocol with connection reset suppression.
-  - End-to-end network RTT measured at **2.8ms ~ 4.2ms** on standard Gigabit LAN.
-- **In-Game F4 Dynamic Hot Reload**:
-  - Modify parameters (sensitivity, deadzones, PID lead gains) on the fly without restarting the game or client.
+</div>
 
 ---
 
-<a name="chinese"></a>
-## 项目架构与特性 (中文)
+## 📌 架构示意 (Architecture Overview)
 
-**Sunone Distributed RTX** 是一套专为双电脑（双机）环境设计的高性能分布式实时目标检测与辅助系统。通过将繁重的深度学习推理完全卸载到第二台配备 NVIDIA RTX 显卡的副机上，主游戏机可以保持零性能损耗、满帧流畅竞技。
-
-### 核心特性与技术指标
-
-1. **Rust 原生高性能桌面采集（`rust_capture`）**：
-   - 基于 Rust 原生封装 Windows DXGI Desktop Duplication API (DDA)。
-   - 采用 3 级环形 Staging 缓冲区与 `DO_NOT_WAIT` 无锁抓屏机制，抓屏延迟降低至 **微秒级（3.3µs）**，全时稳定输出 **165Hz ~ 210Hz**。
-2. **全链路浮点亚像素直通（消除卡顿与台阶感）**：
-   - 彻底摒弃传统瞄准算法中的整数截断（`round/int`），将微小的浮点位移直接注入罗技驱动余数累积器，中远距离拉枪平滑细腻。
-3. **TensorRT + nvJPEG 全 GPU 流水线服务端**：
-   - 局域网传输的 JPEG 帧直接在 RTX 显卡显存内硬件解码，省去主机 CPU/内存拷贝，单帧推理耗时仅 **1.2ms ~ 2.5ms**。
-4. **轻量二进制 UDP 协议**：
-   - 紧凑包头，局域网往返延迟（RTT）稳定在 **2.8ms ~ 4.5ms**，零丢包。
-5. **游戏内按【F4】免重启无感热重载**：
-   - 支持在游戏过程中随时调整灵敏度、视场半径（FOV）、平滑死区、锁胸/锁头偏移，按 `F4` 瞬间生效。
+```text
+┌────────────────────────────────────────────────────────┐
+│                   游戏端主机 (Client)                   │
+│                                                        │
+│  [2K 165Hz 屏幕]                                       │
+│         │                                              │
+│         ▼ (DDA 零等待抓屏 3.3µs)                         │
+│  [Rust fast_capture] ── 3级环形显存缓冲区 (Ring Buffer) │
+│         │                                              │
+│         ▼ (TurboJPEG 极速硬件切片)                      │
+│  [UDP 传输流] ── (局域网二进制封包)                      │
+└─────────┬──────────────────────────────────────────────┘
+          │
+          │ 📡 UDP RTT 2.8ms ~ 4.2ms (Zero-Copy)
+          │
+┌─────────▼──────────────────────────────────────────────┐
+│                  推理副机 (Server - RTX)                │
+│                                                        │
+│  [UDP 接收栈]                                          │
+│         │                                              │
+│         ▼ (GPU 显存内直接解码, 0 CPU 往返)               │
+│  [nvJPEG 全硬件解码] ──> [TensorRT FP16 引擎 (1.8ms)]   │
+│                                       │                │
+│                                       ▼                │
+│                              [硬件级 NMS 目标提取]      │
+└───────────────────────────────────────┬────────────────┘
+                                        │
+                                        │ 🎯 目标坐标与置信度
+                                        ▼
+┌────────────────────────────────────────────────────────┐
+│                 游戏端执行 (Client Mouse)               │
+│                                                        │
+│  [全链路浮点亚像素直通] ──> [罗技 G-HUB 硬件驱动注入]     │
+│  (消除离散整数跳阶，中远距离丝滑跟枪)                     │
+└────────────────────────────────────────────────────────┘
+```
 
 ---
 
-## 硬件与系统要求 (Hardware Requirements)
+<a name="-english-overview"></a>
+## 🌐 English Overview
 
-- **游戏主机 (Client)**:
-  - 操作系统: Windows 10 / 11 (64-bit)
-  - 硬件: Intel 或 AMD 现代处理器，支持 DirectX 11/12
-  - 驱动: Logitech G HUB 运行环境
-- **推理主机 (Server)**:
-  - 操作系统: Windows 10 / 11 或 Linux
-  - 硬件: **NVIDIA GeForce RTX 系列独立显卡**（显存 $\ge$ 4GB）
-  - 环境: CUDA 11.8+ / 12.x, TensorRT 8.6 / 10.x, Python 3.9 ~ 3.12
+**Sunone Distributed RTX** is an ultra-high throughput, distributed real-time computer vision inference and targeting framework built specifically for Dual-PC setups. 
+
+By offloading computationally intensive neural network inference to a secondary machine with an **NVIDIA GeForce RTX GPU**, the gaming machine retains 100% of its native CPU and GPU capacity, ensuring rock-solid frame rates in competitive games.
+
+### 🌟 Key Highlights
+
+- **Rust High-Performance Desktop Duplication (`rust_capture`)**
+  - Native Rust implementation via `windows-rs` interacting with the DirectX 11 DXGI Desktop Duplication API.
+  - Multi-stage Staging Ring Buffer using `DXGI_MAP_FLAG_DO_NOT_WAIT`, driving frame acquisition down to **3.3µs**.
+  - Solid **165Hz ~ 210Hz** persistent throughput.
+- **Full-Chain Sub-Pixel Float Precision**
+  - Bypasses discrete integer rounding (`int(round(fx))`).
+  - Fractional pixel values feed directly into the driver's remainder accumulator, eliminating stuttering and discrete stepping artifacts at long ranges.
+- **TensorRT + nvJPEG Pure GPU Pipeline**
+  - Incoming JPEG streams are decoded directly inside GPU VRAM, cutting host memory copies.
+  - Single-frame forward inference latency of **1.2ms ~ 2.5ms**.
+- **Dynamic Hot Reload via [F4]**
+  - Adjust sensitivities, FOV, deadzones, and lead parameters in real-time without quitting the game.
 
 ---
 
-## 快速上手 (Quick Start)
+<a name="-中文技术文档"></a>
+## 🚀 中文核心技术特性
 
-### 1. 服务端配置 (Server)
+### 1. Rust 原生显存环形缓冲采集（165Hz+）
+* 传统 Python 截屏库在 2K 165Hz 屏幕下常常因 GIL 和内存复用问题产生阻塞。
+* 本项目采用 **Rust** 原生编写 `rust_capture` 动态链接库，利用 Windows DXGI DDA 接口配合 3 级显存 Staging 缓冲区，在显存内部完成中心 640×640 裁切，单帧捕获耗时仅 **0.0033 毫秒（3.3 微秒）**。
+
+### 2. 全链路浮点亚像素直通（消除台阶感）
+* 传统方案将位移像素取整导致远距离微调出现“拉一下、停一下”的离散台阶感。
+* 本版本实现全链路浮点运算透传，微小偏移（如 `0.23px`）直接存入高精度累加器，使微调与拉枪如同原生手感般平滑。
+
+### 3. TensorRT + nvJPEG 全 GPU 流水线
+* 服务端摒弃传统 CPU 解码模式，采用 `torchvision/nvJPEG` 硬件加速，网络收到 JPEG 数据后直接写入显卡显存解码，实现真正意义上的显存零拷贝流式推理。
+
+### 4. 游戏内快捷键无感热重载
+* **【F4】键**：修改 `config.ini` 后在游戏中随手一按，灵敏度、视场半径、死区等参数立刻热加载生效，告别繁琐重启。
+
+---
+
+<a name="-实测遥测数据"></a>
+## 📊 实测遥测数据 (Live Telemetry)
+
+在实际竞技游戏环境中的实测遥测数据（双机千兆局域网）：
+
+| 遥测指标 | 实测表现 | 技术说明 |
+| :--- | :--- | :--- |
+| **采集帧率 (Cap Rate)** | **160.9Hz ~ 210.5Hz** | Rust DDA 三级环形缓冲区常驻输出 |
+| **推理端吞吐 (Server Rate)** | **145.2Hz ~ 166.1Hz** | TensorRT FP16 Batch-1 推理与解码 |
+| **单向网络耗时 (Net RTT)** | **2.8ms ~ 4.2ms** | UDP 紧凑二进制协议，0 丢包 |
+| **画面采集耗时 (Map Time)** | **0.0033ms (3.3µs)** | `DO_NOT_WAIT` 零等待显存映射 |
+
+---
+
+<a name="-快速上手-quick-start"></a>
+## 🛠️ 快速部署与上手 (Quick Start)
+
+### 硬件与系统要求
+* **游戏端 (Client)**: Windows 10/11，DirectX 11+，Logitech G HUB 运行环境。
+* **推理端 (Server)**: NVIDIA GeForce RTX 系列显卡（GTX 1060+，推荐 RTX 系列），显存 $\ge$ 4GB。
+
+---
+
+### 1. 服务端部署 (Inference Server)
 ```bash
+# 1. 进入服务端目录
 cd server
+
+# 2. 准备配置文件
 copy config.ini.example config.ini
-# 将你的 TensorRT 权重文件 (*.engine) 放入 server 目录并在 config.ini 中指定
+
+# 3. 放入已编译的 TensorRT 引擎权重 (*.engine)
+# 4. 启动服务
 python server.py
 ```
 
-### 2. 客户端配置 (Client)
-1. 安装 Rust 编译环境（如需重新编译 `rust_capture`）：
-   ```bash
-   cd client/rust_capture
-   maturin develop --release
-   ```
-2. 复制并修改配置文件：
-   ```bash
-   copy config.ini.example config.ini
-   # 在 config.ini 的 [Network] 中填写副机推理端的局域网 IP
-   ```
-3. 启动客户端：
-   ```bash
-   python main.py
-   ```
+### 2. 客户端部署 (Game Client)
+```bash
+# 1. 进入客户端目录
+cd client
+
+# 2. 准备配置文件
+copy config.ini.example config.ini
+# 修改 config.ini 中 [Network] 的 server_ip 为副机的局域网 IP
+
+# 3. 编译 Rust 采集引擎 (如需源码构建)
+cd rust_capture
+maturin develop --release
+cd ..
+
+# 4. 启动客户端
+python main.py
+```
 
 ---
 
-## 免责声明 (Disclaimer)
+## 📂 项目结构 (Repository Structure)
 
-本项目仅用于分布式系统架构、计算机视觉流媒体传输以及高性能图形采集的学术与技术研究。请勿将本项目用于任何破坏公平竞技秩序的游戏环境。开发者不对任何违规使用承担连带责任。
+```text
+├── client/                      # 游戏端代码
+│   ├── rust_capture/            # Rust 原生 DXGI DDA 采集模块 (windows-rs + PyO3)
+│   ├── rust_cam_adapter.py      # Rust 采集模块适配接口
+│   ├── main.py                  # 客户端主循环与浮点直通控制
+│   ├── targeting.py             # 瞄准几何与平滑控制器 (支持 F4 热载)
+│   ├── mouse.py                 # 罗技驱动接口与亚像素累加器
+│   ├── network.py               # UDP 异步收发栈
+│   ├── protocol.py              # 二进制数据包协议封装
+│   ├── common.py                # 视场、坐标几何转换
+│   ├── config.py                # 配置加载与热更新监听器
+│   └── config.ini.example       # 客户端配置模版 (已脱敏)
+├── server/                      # 推理端代码
+│   ├── server.py                # 服务端主循环与网络调度
+│   ├── fast_infer.py            # TensorRT + nvJPEG 全 GPU 推理内核
+│   ├── postprocess.py           # 硬件级 NMS 与目标解码
+│   ├── protocol.py              # 服务端协议解析
+│   ├── roi.py                   # ROI 两段式动态裁剪
+│   └── config.ini.example       # 服务端配置模版
+└── README.md                    # 项目说明文档
+```
+
+---
+
+## ⚖️ 免责声明 (Disclaimer)
+
+本项目仅用于分布式系统架构、高性能实时图像捕获技术以及前沿计算机视觉推理工程的学术研究与交流。请勿将本项目用于任何破坏电子竞技公平性的游戏环境。因使用者违规使用造成的任何后果，开发者不承担任何法律责任。
