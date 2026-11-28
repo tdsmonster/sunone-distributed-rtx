@@ -68,6 +68,8 @@ By offloading computationally intensive neural network inference to a secondary 
 
 ### 🌟 Key Highlights
 
+> **⚠️ Note on Compatibility:** This codebase is strictly tailored to and tuned for the **author's personal hardware environment and specific dual-PC setup**. No compatibility guarantees or technical support are provided for other hardware configurations, GPU models, driver revisions, or operating systems. All other setups require independent exploration.
+
 - **Rust High-Performance Desktop Duplication (`rust_capture`)**
   - Native Rust implementation via `windows-rs` interacting with the DirectX 11 DXGI Desktop Duplication API.
   - Multi-stage Staging Ring Buffer using `DXGI_MAP_FLAG_DO_NOT_WAIT`, driving frame acquisition down to **3.3µs**.
@@ -184,6 +186,10 @@ python main.py
 
 ---
 
-## ⚖️ 免责声明 (Disclaimer)
+## ⚖️ 免责声明与适配说明 (Disclaimer & Compatibility)
+
+> **⚠️ 特别声明 / Notice:**
+> 本项目**仅严格适配了作者本人的特定电脑硬件环境与使用体验**（特定的双机配置、显卡型号、驱动版本及显示器高刷参数）。
+> **作者不提供任何针对其他硬件配置、驱动环境或系统版本的兼容性保证与技术支持，其余一切使用问题请自行摸索与研究。**
 
 本项目仅用于分布式系统架构、高性能实时图像捕获技术以及前沿计算机视觉推理工程的学术研究与交流。请勿将本项目用于任何破坏电子竞技公平性的游戏环境。因使用者违规使用造成的任何后果，开发者不承担任何法律责任。
