@@ -118,7 +118,7 @@ class Config:
         self._cold_baseline: Dict[str, Any] = {}
 
         # ---- Network ----
-        self.server_ip = '192.168.3.10'
+        self.server_ip = '127.0.0.1'
         self.server_port = 9999
         self.protocol = 'udp'
         self.transport = 'jpeg'
