@@ -1,92 +1,199 @@
 # ==============================================================================
-# Sunone AI 智能瞄准客户端配置文件 (v6.30-RustUltra)
-# 特性：Rust DDA 三级环形常驻采集 (165Hz+) | 全链路浮点亚像素直通 | 动态抗抖与平滑
-# 支持在游戏内随时修改参数，按【F4】免重启无感热重载
+# Sunone AI Client 官方原版对齐完整配置文件 (Full Config Specification)
+# 包含全部 57 项可调参数，带详尽中文说明，支持按 F4 免重启一键热加载！
+# 编码规范：UTF-8 无 BOM / CRLF，与原版 Python config.py 完全兼容
 # ==============================================================================
 
 [Network]
-# 推理服务端 IP 与端口 (支持局域网 UDP 极速回传)
-server_ip = 192.168.1.100 # Change to your inference server IP
+# 服务端 IP 地址（局域网幻13推理机 IP）
+server_ip = 192.168.x.x
+
+# 服务端通信端口（需与服务端保持一致，默认 9999）
 server_port = 9999
+
+# 图像数据传输协议（推荐 udp，延迟最低）
 protocol = udp
+
+# 画面传输格式（jpeg / raw，局域网务必使用 jpeg）
 transport = jpeg
 
+# 控制指令通道模式（auto / tcp / udp，推荐 auto 自动握手）
+cmd_channel = auto
+
+# 指令应答超时时间（秒，默认 0.4）
+cmd_ack_timeout = 0.4
+
+
 [Detection]
-# 截图后端：必须保持 rust (基于 DXGI 桌面复制 API 的 Rust 零拷贝环形流水线)
-capture_backend = rust
-# 常驻采集开关：保持 False 确保全时 165Hz 高速吞吐，不按瞄准键也持续预热
-capture_only_while_aiming = False
-# 检测区域分辨率 (中心裁切尺寸，需与服务端模型输入保持一致)
+# 截图检测区域宽度（像素，默认 640，需与模型输入尺寸一致）
 detect_width = 640
+
+# 截图检测区域高度（像素，默认 640，需与模型输入尺寸一致）
 detect_height = 640
-# 目标帧率上限 (受显示器实际刷新率与 GPU 吞吐上限约束)
+
+# 圆形截取遮罩（True/False，保留项，默认 False）
+circle_capture = False
+
+# 客户端采集与传输锁帧率（已精确纳秒级锁死 144Hz，避免 Wi-Fi 拥塞）
 capture_fps = 144
 
+# 仅在按下瞄准键时才截屏发包（False=常态持续检测，True=按住右键才检测）
+capture_only_while_aiming = False
+
+# 截屏底层驱动（rust=DXGI极速无锁捕获，bettercam=备用）
+capture_backend = rust
+
+
 [Mouse]
-# 【核心灵敏度 (Sens)】比例 P 增益分母
-# 数值含义：基准步长系数除以此值。建议 0.65 ~ 0.85
-# 调小 (如 0.52)：拉力更猛但易超调；调大 (如 0.72~0.80)：平顺无弹簧感、跟枪细腻
+# 鼠标瞄准基础灵敏度（越小拉力越强，原版默认 0.55，可按个人手感微调）
 mouse_sensitivity = 0.72
 
-# 【吸附视场 (FOV)】以屏幕正中心准星为圆心的吸附半径 (像素)
-# 只有在圈内的目标才会触发追踪，范围越小越不容易被其他目标干扰
+# 瞄准生效的水平视场角 FOV 范围（度，以屏幕中心为基准）
 mouse_fov_width = 75.0
+
+# 瞄准生效的垂直视场角 FOV 范围（度，以屏幕中心为基准）
 mouse_fov_height = 75.0
 
-# 【瞄准锁定机制】
-# False 时每帧根据离准星最近距离动态锁定目标，防死锁
+# 外圈视场角倍率扩展（默认 4.0）
+mouse_fov_outer_mult = 4.0
+
+# 是否开启多帧目标锁定跟踪（True=连续咬住同一个敌人，False=每帧抢最近目标）
 mouse_lock_target = False
+
+# 是否开启自动开火/自动扳机辅助（True/False，默认 False）
 mouse_auto_aim = False
+
+# 开镜开火（ADS）时的速度乘数（开镜时减速或加速，默认 1.0）
 ads_speed_multiplier = 1.0
 
+
 [Aim]
-# 【软死区半径 (Deadzone)】单位像素
-# 设为 1 时配合亚像素积分器可获得极度线性的微调体验；远距离不会出现停顿感
-deadzone = 1
-
-# 【单帧最大移速限制】单位像素，限制单帧最大位移幅度，防止网络抖动导致的突发甩飞
-max_move = 75
-
-# 【瞄准垂直落点偏移】
-# 0.00 = 身体中心(腰部)
-# 0.25 = 胸口/锁骨中段 (推荐黄金位，兼顾命中率与高爆发)
-# 0.35 = 头部/下巴
+# Y 轴高度瞄准偏置（0.0=瞄准躯干正中心，0.15~0.25=向上偏移锁至头部/颈部）
 body_y_offset = 0.25
 
-[Prediction]
-# 【漏电积分提前量抗滞后补偿】
-# 原理：目标横跑时补偿视觉与推理延迟。若出现近距离过冲可保持 False；横跑跟不上时可设为 True
-leaky_pi_enabled = False
+# 瞄准中心静止死区（像素，进入此半径准星停止移动，防止近身微颤）
+deadzone = 1
 
-# 【提前量积累增益 Ki】建议 0.010 ~ 0.020 (开启时生效，越大幅度越明显)
-leaky_pi_ki = 0.015
+# 单帧允许的物理鼠标最大移动像素限制（防甩飞保护阈值，默认 45）
+max_move = 75
 
-# 【提前量漏电衰减率 Decay】建议 0.75 ~ 0.88 (每帧保留的积分比例，0.82 表示每帧自然衰减 18%)
-leaky_pi_decay = 0.82
+# 目标跟踪丢失最大容忍帧数（超过此帧数未检测到则判定丢锁，默认 15）
+lock_max_lost_frames = 15
 
-# 【提前量单帧位移像素上限 Max】限制最大积分补偿推力 (建议 4.0 ~ 8.0 像素，防止甩出目标)
-leaky_pi_max = 6.0
+# 目标多帧关联最大像素半径（在此半径内判定为同一目标，默认 180.0）
+lock_assoc_radius = 180.0
+
 
 [AI]
-# YOLO 目标检测置信度门限 (0.10 ~ 0.90)
-# 调高可降低误检（如树叶、箱子），调低可提升极远距离弱小目标的发现率
+# YOLO 目标检测置信度阈值（0.01~0.99，低于此置信度过滤，推荐 0.50~0.60）
 ai_conf = 0.60
 
+
 [Hotkeys]
-# 瞄准激活键：RightMouseButton (右键) 或 XButton2 (侧键)
+# 瞄准触发热键（RightMouseButton=鼠标右键，LeftMouseButton=左键，X1/X2=侧键）
 hotkey_aim = RightMouseButton
-# 功能快捷键
-hotkey_pause = F3
-hotkey_reload = F4
+
+# 安全退出程序热键（默认 F2）
 hotkey_exit = F2
 
-[Fine-tune]
-# 微调阻尼模式：按住指定按键时鼠标速度降低，用于超远距离架枪微调
-finetune_enabled = True
-finetune_key = CapsLock
-finetune_multiplier = 0.8
+# 一键暂停/恢复热键（默认 F3，暂停时采集与瞄准全部挂起）
+hotkey_pause = F3
+
+# 免重启热重新加载配置文件热键（默认 F4，游戏中修改 ini 后按 F4 秒级生效）
+hotkey_reload = F4
+
+# 快速切换瞄准热键（默认 F5，在预设按键序列中轮转）
+hotkey_aim_switch = F5
+
+
+[Prediction]
+# 速度预测引导开关（已彻底切除，锁定为 False 保持最纯净原生 P 控制）
+predict_enabled = False
+
+# 漏电积分补偿开关（已彻底切除，锁定为 False 杜绝画圆自激）
+leaky_pi_enabled = False
+
+# 漏电积分系数（保留参数对齐）
+leaky_pi_ki = 0.015
+
+# 漏电积分衰减率（保留参数对齐）
+leaky_pi_decay = 0.82
+
+# 漏电积分最大积累上限（保留参数对齐）
+leaky_pi_max = 6.0
+
 
 [Mouse Mode]
-# 鼠标底层模拟通道：推荐 ghub (罗技驱动级无感注入)
+# 鼠标输入底层后端（ghub=罗技官方驱动注入，sendinput=Windows原生API，serial=单片机串口）
 mouse_mode = ghub
+
+# 罗技 G HUB 驱动动态链接库名称（需放在程序同级目录）
 ghub_dll = ghub_mouse.dll
+
+# 硬件单片机串口号（如使用单片机硬件盒子时配置，如 COM3）
+serial_port = COM3
+
+# 硬件单片机通信波特率（默认 115200）
+serial_baud = 115200
+
+# Interception 驱动文件名（如使用驱动级注入时配置）
+interception_dll = interception.dll
+
+
+[Recoil]
+# 压枪后坐力抑制开关（原版保留参数，True/False）
+recoil_control = False
+
+# 瞄准开火压枪力度（整数数值）
+recoil_strength = 2
+
+# 压枪触发延迟时间（毫秒）
+recoil_delay = 100
+
+# 压枪触发条件（aim_key=按住瞄准键时压枪，fire_key=开火键）
+recoil_trigger = aim_key
+
+# 腰射（非瞄准状态）压枪力度
+recoil_hipfire_strength = 3
+
+# 腰射压枪触发延迟时间（毫秒）
+recoil_hipfire_delay = 50
+
+
+[Fine-tune]
+# 微调慢速慢拉模式开关（True/False）
+finetune_enabled = True
+
+# 微调模式激活按键（默认 CapsLock 大写锁定键）
+finetune_key = CapsLock
+
+# 微调模式速度系数（按住微调键时速度乘以 0.8，适合远距离精准控头）
+finetune_multiplier = 0.8
+
+
+[Anti-Detect]
+# 人工仿真随机防检测微抖动幅度（0.0 为关闭，加入微小高斯扰动）
+anti_detect_jitter = 0.0
+
+
+[Diagnostics]
+# JPEG 压缩基准画质（锁定 Q60，全 YUV444 高清画质）
+jpeg_quality = 60
+
+# 网络拥塞时降级兜底画质（锁定 Q50，杜绝 Q45 以下低画质，保障置信度）
+jpeg_quality_fallback = 50
+
+# 单个 UDP 数据包物理红线安全阈值（字节，默认 60000 字节，严防分片丢帧）
+max_payload = 60000
+
+# UDP 套接字非阻塞接收超时时间（秒，默认 0.02）
+udp_recv_timeout = 0.035
+
+# 网络连接失败自动重试重连阈值（帧数，默认 30）
+net_fail_reconnect = 30
+
+# 运行日志单文件最大占用大小（KB，默认 2048）
+log_max_kb = 2048
+
+# 是否在主循环中禁用 Python 自动垃圾回收以换取极致低延迟（True/False）
+gc_disable = False

@@ -273,6 +273,7 @@ class Client:
         cy = cfg.detect_h / 2.0
         cap_cnt = 0
         cap_t = time.perf_counter()
+        _last_frame_t = time.perf_counter()
         srv_fps = 0.0
         net_streak = 0
         was_aiming = False
@@ -296,6 +297,18 @@ class Client:
             if not want_cam:
                 self._stop_evt.wait(0.01)
                 continue
+
+            # 精确锁定 144Hz 采集与传输帧间隔 (1 / 144 = 6.944ms)
+            _target_interval = 1.0 / max(1.0, float(getattr(cfg, 'capture_fps', 144)))
+            _now_t = time.perf_counter()
+            _elapsed = _now_t - _last_frame_t
+            if _elapsed < _target_interval:
+                _sleep_s = _target_interval - _elapsed
+                if _sleep_s > 0.0015:
+                    time.sleep(_sleep_s - 0.001)
+                while time.perf_counter() - _last_frame_t < _target_interval:
+                    pass
+            _last_frame_t = time.perf_counter()
 
             frame = camera.get_latest_frame()
             if frame is None:
@@ -336,12 +349,9 @@ class Client:
                 finetune = (bool(cfg.finetune_enabled)
                             and self.platform.get_key_toggle_state(cfg.vk_finetune))
                 if best is not None:
-                    target_vel = None
-                    if cfg.predict_enabled and self.lock.has_velocity:
-                        target_vel = (self.lock.vx, self.lock.vy)
                     fx, fy = self.aim.compute_float(best['x'], best['y'], best.get('h', 0.0),
                                                     cx, cy, cfg, ads_active, finetune,
-                                                    target_vel, now)
+                                                    None, now)
                     if (fx != 0.0 or fy != 0.0) and self._mover is not None:
                         self._mover.move(fx, fy)
                 was_aiming = True

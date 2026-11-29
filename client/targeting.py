@@ -111,7 +111,7 @@ class AimState:
             加上速度项后单帧位移超过误差量 → 数学上就必然过冲。
         现在只保留一件事：每帧走剩余误差的固定比例 KP_PURE(<1)，永不超调，
         误差越小步子越小，天然收敛到死区里停住。
-        predict_enabled 仍然有效，但只允许 25ms 的提前量（最多 20px），
+        旧速度外推与漏电积分已彻底剔除，
         不再参与增益，所以不会重新引入振荡。
         """
         now_ts = time.perf_counter() if now is None else float(now)
@@ -146,35 +146,15 @@ class AimState:
         if finetune_active:
             mult *= float(getattr(cfg, 'finetune_multiplier', 1.0))
 
-        # 预测：只平移目标点，不改增益
-        if target_vel is not None and bool(getattr(cfg, 'predict_enabled', False)):
-            lx = float(target_vel[0]) * PREDICT_LEAD_S
-            ly = float(target_vel[1]) * PREDICT_LEAD_S
-            lx = max(-PREDICT_LEAD_MAX, min(PREDICT_LEAD_MAX, lx))
-            ly = max(-PREDICT_LEAD_MAX, min(PREDICT_LEAD_MAX, ly))
-            dx += lx
-            dy += ly
-
+        # 原始基线：纯 P 跟踪控制（彻底剔除导致自激画圆的旧速度预测与漏电积分）
         kp = KP_PURE / sens * mult * gate
         if kp > KP_PURE_CAP:
             kp = KP_PURE_CAP
         elif kp < 0.02:
             kp = 0.02
 
-        # 方案 3: 漏电积分抗滞后补偿 (Leaky Integrator PI)
-        if bool(getattr(cfg, 'leaky_pi_enabled', True)):
-            ki = float(getattr(cfg, 'leaky_pi_ki', 0.015))
-            decay = float(getattr(cfg, 'leaky_pi_decay', 0.82))
-            max_i = float(getattr(cfg, 'leaky_pi_max', 8.0))
-            self._ix = self._ix * decay + dx * ki
-            self._iy = self._iy * decay + dy * ki
-            self._ix = max(-max_i, min(max_i, self._ix))
-            self._iy = max(-max_i, min(max_i, self._iy))
-            out_x = dx * kp + self._ix
-            out_y = dy * kp + self._iy
-        else:
-            out_x = dx * kp
-            out_y = dy * kp
+        out_x = dx * kp
+        out_y = dy * kp
 
         # 单帧硬上限：远距离目标最多走 max_move，不做"一帧甩飞"
         cap = float(abs(int(getattr(cfg, 'max_move', 40))))
