@@ -7,11 +7,46 @@ from common import get_platform, log, LOG_INFO, LOG_WARN, LOG_ERROR, APP_DIR, Ra
 # ==============================================================================
 class MouseMover(ABC):
     name = 'mover'
+    _rem_x: float = 0.0
+    _rem_y: float = 0.0
+
+    def _quantize(self, dx: float, dy: float) -> Tuple[int, int]:
+        """亚像素小数残差累积：避免 <1px 的近距离微调被 int() 直接截断成 0。"""
+        lock = getattr(self, '_rem_lock', None)
+        if lock is None:
+            lock = threading.Lock()
+            self._rem_lock = lock
+        with lock:
+            rem_x = float(getattr(self, '_rem_x', 0.0)) + float(dx)
+            rem_y = float(getattr(self, '_rem_y', 0.0)) + float(dy)
+            step_x = int(round(rem_x))
+            step_y = int(round(rem_y))
+            rem_x -= step_x
+            rem_y -= step_y
+            if rem_x > 1.0:
+                rem_x = 1.0
+            elif rem_x < -1.0:
+                rem_x = -1.0
+            if rem_y > 1.0:
+                rem_y = 1.0
+            elif rem_y < -1.0:
+                rem_y = -1.0
+            self._rem_x = rem_x
+            self._rem_y = rem_y
+            return step_x, step_y
 
     @abstractmethod
     def move(self, dx: float, dy: float) -> bool: ...
 
-    def reset(self) -> None: pass
+    def reset(self) -> None:
+        lock = getattr(self, '_rem_lock', None)
+        if lock is not None:
+            with lock:
+                self._rem_x = 0.0
+                self._rem_y = 0.0
+        else:
+            self._rem_x = 0.0
+            self._rem_y = 0.0
 
     def close(self) -> None: pass
 
@@ -23,13 +58,19 @@ class SendInputMover(MouseMover):
 
     def __init__(self, platform: Optional[BasePlatform] = None):
         self._p = platform or get_platform()
+        self._rem_lock = threading.Lock()
+        self._rem_x = 0.0
+        self._rem_y = 0.0
         if not self._p.is_windows:
             log('[MouseMover] SendInput 后端在非 Windows 平台上为空实现（仅用于单测/调试）', LOG_WARN)
         else:
             log('[MouseMover] SendInput 模式已初始化')
 
-    def move(self, dx: int, dy: int) -> bool:
-        return self._p.send_input_mouse(dx, dy)
+    def move(self, dx: float, dy: float) -> bool:
+        step_x, step_y = self._quantize(dx, dy)
+        if step_x == 0 and step_y == 0:
+            return True
+        return self._p.send_input_mouse(step_x, step_y)
 
 
 class GhubMover(MouseMover):
@@ -183,7 +224,7 @@ class InterceptionMover(MouseMover):
             'interception 未探测到任何鼠标设备（1..20 全部非鼠标）。'
             '请确认驱动已安装、设备已插好，必要时先运行 interception 的 install-interception.exe。')
 
-    def move(self, dx: int, dy: int) -> bool:
+    def move(self, dx: float, dy: float) -> bool:
         with self._lock:
             ctx = self._ctx
         if not ctx:
@@ -191,12 +232,15 @@ class InterceptionMover(MouseMover):
             if self._null_rl.ready():
                 log('[Interception] context 已关闭，丢弃鼠标事件（程序正在退出）', LOG_WARN)
             return False
+        step_x, step_y = self._quantize(dx, dy)
+        if step_x == 0 and step_y == 0:
+            return True
         stroke = self._stroke_t()
         stroke.state = 0
         stroke.flags = self.MOUSE_MOVE_RELATIVE   # 规范值 0，而非旧版随手写的 0/其它
         stroke.rolling = 0
-        stroke.x = int(dx)
-        stroke.y = int(dy)
+        stroke.x = step_x
+        stroke.y = step_y
         stroke.information = 0
         ret = self._dll.interception_send(ctx, self._device, self._ctypes.byref(stroke), 1)
         if ret != 1:
@@ -261,13 +305,16 @@ class SerialMover(MouseMover):
         time.sleep(2)
         log('[MouseMover] Serial 模式已初始化: %s @ %dbps' % (port, baud))
 
-    def move(self, dx: int, dy: int) -> bool:
+    def move(self, dx: float, dy: float) -> bool:
         if not (self._serial and self._serial.is_open):
             if self._err_rl.ready():
                 log('[Serial] 串口未就绪，丢弃鼠标事件', LOG_WARN)
             return False
+        step_x, step_y = self._quantize(dx, dy)
+        if step_x == 0 and step_y == 0:
+            return True
         try:
-            self._serial.write(('%d,%d\n' % (int(dx), int(dy))).encode('ascii'))
+            self._serial.write(('%d,%d\n' % (step_x, step_y)).encode('ascii'))
             return True
         except Exception as e:
             if self._err_rl.ready():

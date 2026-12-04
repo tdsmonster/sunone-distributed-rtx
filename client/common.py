@@ -1,16 +1,7 @@
 from __future__ import annotations
-import os, sys, time, struct, math, socket, threading, gc, json, configparser
+import os, sys, time, struct, math, socket, threading, gc, json, configparser, traceback
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from abc import ABC, abstractmethod
-import os
-import socket
-import struct
-import sys
-import threading
-import time
-import traceback
-from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 APP_NAME = 'Huorong Security Service'
 APP_VERSION = 'v6.30-RustUltra'
@@ -351,8 +342,26 @@ def _build_win32_bindings() -> Any:
         shcore.SetProcessDpiAwareness.restype = ctypes.c_long
         shcore.SetProcessDpiAwareness.argtypes = [ctypes.c_int]
 
+    kernel32 = None
+    try:
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.CreateWaitableTimerExW.restype = ctypes.c_void_p
+        k32.CreateWaitableTimerExW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+        k32.SetWaitableTimer.restype = ctypes.c_int
+        k32.SetWaitableTimer.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int64),
+            ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+        k32.WaitForSingleObject.restype = ctypes.c_uint32
+        k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k32.CloseHandle.restype = ctypes.c_int
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32 = k32
+    except (OSError, AttributeError):
+        kernel32 = None
+
     out = dict(structs)
-    out.update(user32=user32, shell32=shell32, winmm=winmm, shcore=shcore)
+    out.update(user32=user32, shell32=shell32, winmm=winmm, shcore=shcore, kernel32=kernel32)
     return out
 
 
@@ -367,6 +376,9 @@ class BasePlatform:
     def ensure_admin(self) -> bool: return False
     def begin_timer(self, ms: int = 1) -> bool: return False
     def end_timer(self) -> None: pass
+    def sleep_precise(self, seconds: float) -> None:
+        if seconds > 0.0:
+            time.sleep(seconds)
     def shutdown(self) -> None: pass
     def get_async_key_state(self, vk: int) -> bool: return False
     def get_key_toggle_state(self, vk: int) -> bool: return False
@@ -411,6 +423,8 @@ class WindowsPlatform(BasePlatform):
         self._dpi_done = False
         self._drop_count = 0
         self._drop_rl = RateLimit(2.0)
+        self._wait_timer = None
+        self._wait_timer_failed = False
 
     # ---- 初始化 ----
     def init(self) -> None:
@@ -492,7 +506,47 @@ class WindowsPlatform(BasePlatform):
             log('[Platform] timeEndPeriod 失败: %s' % e, LOG_WARN)
         self._timer_on = False
 
+    def sleep_precise(self, seconds: float) -> None:
+        if seconds <= 0.0:
+            return
+        if self._b is None:
+            self.init()
+        b = self._b
+        if b is None:
+            if seconds > 0.0015:
+                time.sleep(seconds - 0.001)
+            return
+        k32 = b.get('kernel32')
+        if k32 is not None and not self._wait_timer_failed:
+            ctypes = b['ctypes']
+            try:
+                if self._wait_timer is None:
+                    # CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (0x2), TIMER_ALL_ACCESS (0x1F0003)
+                    h = k32.CreateWaitableTimerExW(None, None, 0x00000002, 0x001F0003)
+                    if not h:
+                        self._wait_timer_failed = True
+                    else:
+                        self._wait_timer = h
+                if self._wait_timer:
+                    # 负值表示相对时间，单位 100ns
+                    due = ctypes.c_int64(-max(1, int(seconds * 10_000_000)))
+                    if k32.SetWaitableTimer(self._wait_timer, ctypes.byref(due), 0, None, None, 0):
+                        k32.WaitForSingleObject(self._wait_timer, 0xFFFFFFFF)
+                        return
+            except OSError:
+                self._wait_timer_failed = True
+        if seconds > 0.0015:
+            time.sleep(seconds - 0.001)
+
     def shutdown(self) -> None:
+        if self._wait_timer is not None and self._b is not None:
+            k32 = self._b.get('kernel32')
+            if k32 is not None:
+                try:
+                    k32.CloseHandle(self._wait_timer)
+                except OSError:
+                    pass
+            self._wait_timer = None
         self.end_timer()
 
     # ---- 按键 ----

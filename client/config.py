@@ -159,10 +159,6 @@ class Config:
         self.leaky_pi_ki = 0.015
         self.leaky_pi_decay = 0.82
         self.leaky_pi_max = 8.0
-        self.leaky_pi_enabled = True
-        self.leaky_pi_ki = 0.015
-        self.leaky_pi_decay = 0.82
-        self.leaky_pi_max = 8.0
         # ---- Mouse Mode ----
         self.mouse_mode = 'sendinput'
         self.ghub_dll = 'ghub_mouse.dll'

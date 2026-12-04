@@ -18,7 +18,7 @@ from targeting import (
     compute_capture_region, ConfigError
 )
 from hotkey import KeyPoller, resolve_aim_key_on_reload
-from network import LinkStats, ensure_bgr, send_frame_udp
+from network import LinkStats, send_frame_udp, reset_quality_memo
 
 # 调小 GIL 切换阈值（500us），避免高帧率多线程网络/输入抢锁抖动
 sys.setswitchinterval(0.0005)
@@ -41,13 +41,15 @@ def precheck_dependencies(cfg: Any) -> Tuple[bool, List[str], List[str]]:
     if missing_core:
         fatal.append('缺少必需依赖 %s —— pip install numpy opencv-python' % ', '.join(missing_core))
 
-    backends = [m for m in ('bettercam', 'dxcam') if _has_module(m)]
+    backends = [m for m in ('rust_fast_capture', 'bettercam', 'dxcam') if _has_module(m)]
     if not backends:
-        fatal.append('缺少采集后端 —— pip install bettercam（推荐）或 pip install dxcam')
+        fatal.append('缺少采集后端 —— 需要 rust_fast_capture、bettercam 或 dxcam')
     else:
-        want = str(getattr(cfg, 'capture_backend', 'bettercam') or 'bettercam').lower()
-        if want not in backends:
-            warn.append('capture_backend=%s 未安装，将自动改用 %s' % (want, backends[0]))
+        want = str(getattr(cfg, 'capture_backend', 'rust') or 'rust').lower()
+        want_mod = 'rust_fast_capture' if want == 'rust' else want
+        if want_mod not in backends:
+            fallback_name = 'rust' if backends[0] == 'rust_fast_capture' else backends[0]
+            warn.append('capture_backend=%s 未安装，将自动改用 %s' % (want, fallback_name))
 
     if not _has_module('screeninfo'):
         warn.append('未安装 screeninfo —— 降级用 GetSystemMetrics 取主屏尺寸')
@@ -170,8 +172,10 @@ class Client:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            # 大帧（50~65KB）发送需要足够大的发送缓冲，Windows 默认 64KB 卡在边界上
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
         except OSError as e:
-            log('[Net] 设置 SO_RCVBUF 失败（可忽略）: %s' % e, LOG_DEBUG)
+            log('[Net] 设置 SO_RCVBUF/SO_SNDBUF 失败（可忽略）: %s' % e, LOG_DEBUG)
         s.settimeout(float(self.cfg.udp_recv_timeout))
         if IS_WINDOWS:
             _r = disable_udp_conn_reset(s)
@@ -273,7 +277,7 @@ class Client:
         cy = cfg.detect_h / 2.0
         cap_cnt = 0
         cap_t = time.perf_counter()
-        _last_frame_t = time.perf_counter()
+        _next_frame_t = cap_t
         srv_fps = 0.0
         net_streak = 0
         was_aiming = False
@@ -282,6 +286,7 @@ class Client:
             if self.paused:
                 self._cam_suspend(camera, '用户暂停 F3')
                 self._resume_evt.wait(0.2)
+                _next_frame_t = time.perf_counter()
                 continue
 
             aiming_now = bool(self.platform.get_async_key_state(cfg.vk_aim)) or bool(cfg.auto_aim)
@@ -296,37 +301,39 @@ class Client:
                 self._cam_suspend(camera, '未按瞄准键')
             if not want_cam:
                 self._stop_evt.wait(0.01)
+                _next_frame_t = time.perf_counter()
                 continue
 
-            # 精确锁定 144Hz 采集与传输帧间隔 (1 / 144 = 6.944ms)
+            # 精确锁定 capture_fps（默认 144Hz），使用平台高精度等待替代 1.5ms CPU 忙等自旋
             _target_interval = 1.0 / max(1.0, float(getattr(cfg, 'capture_fps', 144)))
             _now_t = time.perf_counter()
-            _elapsed = _now_t - _last_frame_t
-            if _elapsed < _target_interval:
-                _sleep_s = _target_interval - _elapsed
-                if _sleep_s > 0.0015:
-                    time.sleep(_sleep_s - 0.001)
-                while time.perf_counter() - _last_frame_t < _target_interval:
-                    pass
-            _last_frame_t = time.perf_counter()
+            _wait_s = _next_frame_t - _now_t
+            if _wait_s > 0.0:
+                self.platform.sleep_precise(_wait_s)
+                _now_t = time.perf_counter()
+            if _now_t - _next_frame_t > _target_interval:
+                _next_frame_t = _now_t + _target_interval
+            else:
+                _next_frame_t += _target_interval
 
             frame = camera.get_latest_frame()
             if frame is None:
                 self._stop_evt.wait(0.001)
                 continue
-            frame = ensure_bgr(frame)
 
             cap_cnt += 1
             self._seq = (self._seq + 1) & 0xFFFFFFFF
+            _prev_local_drops = self.stats.oversize + self.stats.err
             parsed = send_frame_udp(self._get_sock(), frame, cfg, self._seq, self.stats)
             if parsed is None:
-                net_streak += 1
-                limit = int(getattr(cfg, 'net_fail_reconnect', 30))
-                if net_streak >= limit and limit > 0 and _net_rebuild_rl.ready():
-                    log('[Net] 连续 %d 帧无有效回包 → 重建 UDP socket' % net_streak, LOG_WARN)
-                    self._close_socket()
-                    self._open_socket()
-                    net_streak = 0
+                if (self.stats.oversize + self.stats.err) == _prev_local_drops:
+                    net_streak += 1
+                    limit = int(getattr(cfg, 'net_fail_reconnect', 30))
+                    if net_streak >= limit and limit > 0 and _net_rebuild_rl.ready():
+                        log('[Net] 连续 %d 帧无有效回包 → 重建 UDP socket' % net_streak, LOG_WARN)
+                        self._close_socket()
+                        self._open_socket()
+                        net_streak = 0
                 continue
             if net_streak:
                 log('[Net] 链路恢复（此前连续 %d 帧失败）' % net_streak, LOG_INFO)
@@ -380,6 +387,7 @@ class Client:
     def on_config_reload(self) -> List[Tuple[str, Any, Any]]:
         result = self.cfg.load(hot_only=True)
         self.lock.set_params(self.cfg.lock_max_lost_frames, self.cfg.lock_assoc_radius)
+        reset_quality_memo()
         return result.get('deferred', [])
 
 

@@ -264,10 +264,9 @@ class FastEngine(object):
                               % (x.shape[2], x.shape[1], self.imgsz_w, self.imgsz_h))
             return False
 
-        # uint8 RGB → fp16/32 [0,1]，仍在 GPU 上；din[0] 与 din 共享 storage，免 unsqueeze
-        y = x.to(self.dtype, non_blocking=True)
-        y.mul_(1.0 / 255.0)
-        self.din[0].copy_(y, non_blocking=True)
+        # uint8 RGB → fp16/32 [0,1]，直接原地拷进预分配的 din[0] 再归一化，省去每帧 2.4MB 中间张量分配
+        self.din[0].copy_(x, non_blocking=True)
+        self.din[0].mul_(1.0 / 255.0)
 
         self.stats['jpeg'] += 1
         self.last_prep_path = 'nvjpeg'
