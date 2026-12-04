@@ -177,7 +177,7 @@ anti_detect_jitter = 0.0
 
 
 [Diagnostics]
-# JPEG 压缩基准画质（锁定 Q60，全 YUV444 高清画质）
+# JPEG 压缩基准画质（锁定 Q60，TurboJPEG BGRA 直编 YUV420）
 jpeg_quality = 60
 
 # 网络拥塞时降级兜底画质（锁定 Q50，杜绝 Q45 以下低画质，保障置信度）
@@ -186,7 +186,7 @@ jpeg_quality_fallback = 50
 # 单个 UDP 数据包物理红线安全阈值（字节，默认 60000 字节，严防分片丢帧）
 max_payload = 60000
 
-# UDP 套接字非阻塞接收超时时间（秒，默认 0.02）
+# UDP 套接字非阻塞接收超时时间（秒，当前建议 0.035）
 udp_recv_timeout = 0.035
 
 # 网络连接失败自动重试重连阈值（帧数，默认 30）
